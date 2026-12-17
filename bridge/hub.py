@@ -12,6 +12,7 @@ Serves a status page with connected agents and request history. Standard library
 
 import argparse
 import collections
+import html
 import http.server
 import json
 import os
@@ -227,12 +228,47 @@ def pipe(src, dst):
                 pass
 
 
+TOOL_GONE_PAGE = """<!doctype html><meta charset=utf-8><title>browser-bridge: login expired</title>
+<style>body{font:16px system-ui;display:grid;place-items:center;height:90vh;margin:0}
+div{text-align:center;max-width:40em}h1{font-size:28px}code{font-size:14px}</style>
+<div><h1>This login is no longer awaited</h1>
+<p><code>%s</code> stopped waiting for this redirect before it arrived, so it could not be
+delivered. Run the command again.</p></div>"""
+
+
+def reply_tool_gone(client, req_id):
+    """Answer the browser when the tool's listener has gone, instead of resetting it."""
+    with cv:
+        req = requests.get(req_id)
+        delivered = bool(req) and req["status"] in ("callback", "done")
+        source = (req["source"] if req else None) or ""
+        if req and delivered:
+            # The tool got its redirect and left; this is a follow-up such as /favicon.ico.
+            finish(req, "done", "login completed")
+        elif req:
+            finish(req, "closed", "redirect arrived after the tool stopped waiting")
+    if delivered:
+        response = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    else:
+        source = source.strip().splitlines()[0][:80] if source.strip() else "The tool"
+        body = (TOOL_GONE_PAGE % html.escape(source)).encode()
+        response = (
+            b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\n"
+            b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body)
+        )
+    try:
+        client.sendall(response)
+    except OSError:
+        pass
+
+
 def read_request_head(sock, limit=65536, timeout=5):
     """Read up to the end of the HTTP request head, so it goes upstream in one write.
 
     Callback listeners such as the Snowflake connector parse the request from a single
     recv(). Over Tailscale a long `GET /?token=...` line arrives in several segments, and
-    forwarding them one by one hands the listener a cut-off request line."""
+    forwarding them one by one hands the listener a cut-off request line. Returns b"" when
+    the client closes, or stays idle for `timeout`, without sending anything."""
     buf = b""
     sock.settimeout(timeout)
     try:
@@ -277,19 +313,27 @@ class Relay:
             threading.Thread(target=self._handle, args=(client, peer), daemon=True).start()
 
     def _handle(self, client, peer):
+        # Connect upstream only once the browser has sent a request. Browsers open a spare
+        # connection next to the one carrying the redirect, and the agent and the relay
+        # connect each of them in its own thread, so the tool can receive the spare one
+        # first. A listener that serves one connection with a single blocking recv() (the
+        # Snowflake connector) then hangs on it while the redirect waits in its backlog.
+        head = read_request_head(client, timeout=REQUEST_TTL)
+        if not head:
+            client.close()
+            return
         try:
             upstream = socket.create_connection(self.upstream, timeout=5)
             upstream.settimeout(None)
         except OSError:
+            reply_tool_gone(client, self.req_id)
             client.close()
             return
         mark_callback(self.req_id, "callback relayed from %s" % peer[0])
-        head = read_request_head(client)
-        if head:
-            try:
-                upstream.sendall(head)
-            except OSError:
-                pass
+        try:
+            upstream.sendall(head)
+        except OSError:
+            pass
         threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
         pipe(upstream, client)
         client.close()
@@ -825,7 +869,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.authorized():
             return self.send(403, {"error": "bad token"})
         if data.get("event") == "callback":
-            mark_callback(data.get("id"), "redirect received by agent")
+            with cv:
+                req = requests.get(data.get("id"))
+                relayed = bool(req) and req["id"] in relays
+                if relayed and req["status"] not in TERMINAL:
+                    # The agent only knows the browser connected. The relay marks the
+                    # callback once the tool actually has the request.
+                    log_event(req, "browser connected to %s" % req["agent"])
+            if not relayed:
+                mark_callback(data.get("id"), "redirect received by agent")
         self.send(200, {})
 
 

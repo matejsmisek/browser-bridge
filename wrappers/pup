@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# pup wrapper: send Datadog OAuth logins (`pup auth login`) to a browser-bridge agent.
+# Install by pointing ~/.local/bin/pup at this file (install-hub.sh --pup does it).
+#
+# pup opens the login through xdg-open, which honours $BROWSER, and the callback port is in
+# the URL's redirect_uri, so the hub routes it without help. Without an agent, bb-open fails
+# and pup falls back to asking for the redirect URL to be pasted.
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+here="$(dirname "$self")"
+export BROWSER="${here}/../bin/bb-open"
+real="${REAL_PUP:-}"
+if [[ -z "$real" ]]; then
+    # The first pup on PATH that is not this wrapper.
+    while IFS= read -r candidate; do
+        [[ "$(readlink -f "$candidate")" != "$self" ]] && { real="$candidate"; break; }
+    done < <(type -ap pup)
+fi
+[[ -n "$real" ]] || { echo "pup wrapper: no pup binary found on PATH (set REAL_PUP)" >&2; exit 127; }
+exec "$real" "$@"

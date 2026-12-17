@@ -3,7 +3,7 @@
 [![CI](https://github.com/matejsmisek/browser-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/matejsmisek/browser-bridge/actions/workflows/ci.yml)
 
 Open URLs from a headless server in the browser on your desktop, including SSO / OAuth
-logins that redirect back to `localhost:<port>` (Snowflake `externalbrowser`, gcloud, gh, …).
+logins that redirect back to `localhost:<port>` (Snowflake `externalbrowser`, Datadog `pup`, gcloud, gh, …).
 
 ```
  server (hub)                                   desktop PC (agent)
@@ -35,7 +35,7 @@ Python 3.8+ standard library only. Linux (systemd) or macOS (launchd) on either 
 
 ```bash
 git clone <repo> ~/browser-bridge && cd ~/browser-bridge
-./install-hub.sh            # add --snow to route the Snowflake CLI through it
+./install-hub.sh            # add --snow / --pup to route the Snowflake CLI / Datadog pup through it
 ```
 
 This creates `~/.config/browser-bridge/{token,hub.json}`, installs the
@@ -53,6 +53,14 @@ bb-open https://example.com                   # or open something by hand
 `--snow` points `~/.local/bin/snow` at `wrappers/snow`, which sets `BROWSER` just for snow.
 Keep `client_store_temporary_credential = true` in the Snowflake connection so a login is
 only needed when the cached token expires.
+
+`--pup` does the same for Datadog's [pup](https://github.com/DataDog/pup): `~/.local/bin/pup`
+points at `wrappers/pup`, which execs the next `pup` on `PATH` (or `$REAL_PUP`). `pup auth login`
+opens the login through `xdg-open`, which honours `$BROWSER`, and its callback port is in the
+URL's `redirect_uri`, so nothing else is needed. pup picks the first free port of 8000, 8080,
+8888 and 9000 on the server, and the agent must be able to bind the same port on the desktop,
+where 8000 and 8080 are often taken by dev servers: set `PUP_OAUTH_CALLBACK_PORT` (one of those
+four) to pin a port that is free on both. Logins are rare: pup refreshes its token by itself.
 
 ## Install an agent (desktop PC)
 
@@ -136,7 +144,7 @@ process listens on, so it works when the port is not in the URL, as with Snowfla
 | Path | Where it runs |
 | --- | --- |
 | `bridge/hub.py`, `bridge/status.html` | server |
-| `bin/bb-open`, `wrappers/snow` | server |
+| `bin/bb-open`, `wrappers/snow`, `wrappers/pup` | server |
 | `bridge/agent.py` | desktop PC |
 | `install-hub.sh`, `install-agent.sh`, `systemd/`, `launchd/` | installers and service templates |
 
@@ -151,7 +159,7 @@ To run the same checks locally:
 ```
 pipx run black --check .
 pipx run ruff check .
-shellcheck install-hub.sh install-agent.sh wrappers/snow
+shellcheck install-hub.sh install-agent.sh wrappers/snow wrappers/pup
 ```
 
 ## Uninstall

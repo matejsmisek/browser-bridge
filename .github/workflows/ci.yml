@@ -22,7 +22,7 @@ jobs:
       - name: ruff
         run: ruff check --output-format=github .
       - name: shellcheck
-        run: shellcheck install-hub.sh install-agent.sh wrappers/snow
+        run: shellcheck install-hub.sh install-agent.sh wrappers/snow wrappers/pup
 
   smoke:
     # 3.8 is the oldest supported version; it is not available on ubuntu-24.04
