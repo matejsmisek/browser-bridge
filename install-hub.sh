@@ -2,9 +2,10 @@
 # Install the browser-bridge hub as a user service on the headless host
 # (systemd on Linux, launchd on macOS).
 #
-#   ./install-hub.sh [--port 7788] [--snow] [--uninstall]
+#   ./install-hub.sh [--port 7788] [--snow] [--pup] [--uninstall]
 #
 #   --snow       point ~/.local/bin/snow at wrappers/snow (Snowflake CLI SSO via the bridge)
+#   --pup        point ~/.local/bin/pup at wrappers/pup (Datadog pup OAuth login via the bridge)
 #   --uninstall  stop and remove the service (config and history are kept)
 set -euo pipefail
 
@@ -12,6 +13,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 conf="$HOME/.config/browser-bridge"
 port=7788
 snow=0
+pup=0
 
 if [[ "$(uname)" == Darwin ]]; then
     macos=1
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --port) port="$2"; shift 2 ;;
         --snow) snow=1; shift ;;
+        --pup) pup=1; shift ;;
         --uninstall)
             if (( macos )); then
                 launchctl bootout "$domain/$label" 2>/dev/null || true
@@ -108,6 +111,11 @@ fi
 if (( snow )); then
     ln -sfn "$repo/wrappers/snow" "$HOME/.local/bin/snow"
     echo "Linked ~/.local/bin/snow -> wrappers/snow"
+fi
+
+if (( pup )); then
+    ln -sfn "$repo/wrappers/pup" "$HOME/.local/bin/pup"
+    echo "Linked ~/.local/bin/pup -> wrappers/pup"
 fi
 
 # Prefer the Tailscale machine name, which is what the PCs resolve.
